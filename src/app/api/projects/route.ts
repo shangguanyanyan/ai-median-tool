@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
-import { createProject } from "@/lib/storage/projects";
+import { createProject, listProjects } from "@/lib/storage/projects";
+
+export async function GET() {
+  const projects = await listProjects();
+  return NextResponse.json({ projects });
+}
 
 export async function POST(request: Request) {
   const formData = await request.formData();
-  const script = String(formData.get("script") || "").trim();
+  const name = String(formData.get("name") || "").trim();
 
-  if (!script) {
-    return NextResponse.json({ error: "script is required" }, { status: 400 });
+  if (!name) {
+    return NextResponse.json({ error: "项目名称不能为空" }, { status: 400 });
   }
 
   const project = await createProject(formData);

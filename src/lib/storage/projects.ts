@@ -1,17 +1,27 @@
 import { randomUUID } from "crypto";
-import { mkdir, readFile, writeFile } from "fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "fs/promises";
 import path from "path";
 import type { StoryboardPlan } from "@/lib/storyboard/schema";
+import { listSegments } from "./segments";
 
 const STORAGE_ROOT = path.join(process.cwd(), ".local-data", "projects");
 
 export type ProjectRecord = {
   id: string;
+  name: string;
   script: string;
   characterNotes: string;
   sceneNotes: string;
   createdAt: string;
   assets: ProjectAsset[];
+};
+
+export type ProjectSummary = ProjectRecord & {
+  hasPlan: boolean;
+  segmentCount: number;
+  title?: string;
+  estimatedDurationSeconds?: number;
+  recommendedShotCount?: number;
 };
 
 export type ProjectAsset = {
@@ -30,6 +40,7 @@ export async function createProject(formData: FormData): Promise<ProjectRecord> 
 
   const project: ProjectRecord = {
     id,
+    name: String(formData.get("name") || "").trim(),
     script: String(formData.get("script") || "").trim(),
     characterNotes: String(formData.get("characterNotes") || "").trim(),
     sceneNotes: String(formData.get("sceneNotes") || "").trim(),
@@ -53,8 +64,43 @@ export async function createProject(formData: FormData): Promise<ProjectRecord> 
   return project;
 }
 
+export async function listProjects(): Promise<ProjectSummary[]> {
+  await mkdir(STORAGE_ROOT, { recursive: true });
+  const entries = await readdir(STORAGE_ROOT, { withFileTypes: true });
+  const projects = await Promise.all(
+    entries
+      .filter((entry) => entry.isDirectory())
+      .map(async (entry) => {
+        const project = await readProject(entry.name);
+        const plan = await readOptionalPlan(entry.name);
+        const segments = await listSegments(entry.name);
+
+        return {
+          ...project,
+          hasPlan: Boolean(plan),
+          segmentCount: segments.length,
+          title: plan?.title,
+          estimatedDurationSeconds: plan?.estimatedDurationSeconds,
+          recommendedShotCount: plan?.recommendedShotCount
+        };
+      })
+  );
+
+  return projects.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+}
+
 export async function readProject(projectId: string): Promise<ProjectRecord> {
-  return JSON.parse(await readFile(path.join(getProjectDir(projectId), "project.json"), "utf8"));
+  const raw = JSON.parse(await readFile(path.join(getProjectDir(projectId), "project.json"), "utf8")) as Partial<ProjectRecord>;
+
+  return {
+    id: raw.id || projectId,
+    name: raw.name || raw.script?.slice(0, 24) || "未命名项目",
+    script: raw.script || "",
+    characterNotes: raw.characterNotes || "",
+    sceneNotes: raw.sceneNotes || "",
+    createdAt: raw.createdAt || new Date(0).toISOString(),
+    assets: raw.assets || []
+  };
 }
 
 export async function writePlan(projectId: string, plan: StoryboardPlan) {
@@ -63,6 +109,14 @@ export async function writePlan(projectId: string, plan: StoryboardPlan) {
 
 export async function readPlan(projectId: string): Promise<StoryboardPlan> {
   return JSON.parse(await readFile(path.join(getProjectDir(projectId), "plan.json"), "utf8"));
+}
+
+export async function readOptionalPlan(projectId: string): Promise<StoryboardPlan | null> {
+  try {
+    return await readPlan(projectId);
+  } catch {
+    return null;
+  }
 }
 
 export async function saveShotImage(projectId: string, shotId: number, bytes: Buffer, extension: string) {
